@@ -15,7 +15,7 @@ use laravel_rust_tauri::events::{
     WindowBlurred, WindowCloseRequested, WindowClosed, WindowFocused,
 };
 use laravel_rust_tauri::security::{BOOTSTRAP_PATH, SESSION_COOKIE, TOKEN_HEADER};
-use laravel_rust_tauri::testing::{ApplicationBuilderExt as _, TauriFake};
+use laravel_rust_tauri::testing::{ApplicationBuilderExt as _, RecordedDialog, TauriFake};
 use laravel_rust_tauri::{EmbeddedServer, ServerOptions, Tauri, TauriError, TauriServiceProvider};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -439,6 +439,65 @@ async fn tauri_fake_records_and_scripts_all_desktop_handlers_headlessly() {
         .assert_revealed_in_dir("/tmp/exported.md")
         .assert_frontend_emitted("notes:saved")
         .assert_quit_requested();
+
+    let dialogs = fake.dialogs();
+    let save = dialogs
+        .iter()
+        .find_map(|dialog| match dialog {
+            RecordedDialog::SaveFile { options, .. } => Some(options),
+            _ => None,
+        })
+        .expect("save dialog should be recorded");
+    assert_eq!(save.title.as_deref(), Some("Export"));
+    assert_eq!(save.file_name.as_deref(), Some("note.md"));
+    assert_eq!(save.filters, vec![("Markdown".to_owned(), vec!["md".to_owned()])]);
+}
+
+#[tokio::test]
+async fn tauri_fake_distinguishes_dialog_errors_from_cancellation_and_records_options() {
+    let fake = TauriFake::new();
+    let tauri = fake.handle();
+
+    fake.script_open_file_error("picker failed");
+    fake.script_open_files(None);
+    fake.script_save_file_error("save failed");
+    fake.script_open_folder(None);
+
+    let error = tauri.dialog().file().pick_file().await.unwrap_err();
+    assert!(matches!(error, TauriError::Dialog(message) if message == "picker failed"));
+    assert_eq!(
+        tauri
+            .dialog()
+            .file()
+            .title("Import files")
+            .directory("/tmp/imports")
+            .filter("Markdown", &["md", "markdown"])
+            .filter("Text", &["txt"])
+            .pick_files()
+            .await
+            .unwrap(),
+        None
+    );
+
+    let error = tauri.dialog().file().save_file().await.unwrap_err();
+    assert!(matches!(error, TauriError::Dialog(message) if message == "save failed"));
+    assert_eq!(tauri.dialog().file().pick_folder().await.unwrap(), None);
+
+    let dialogs = fake.dialogs();
+    let RecordedDialog::OpenFiles { options, selected } = &dialogs[1] else {
+        panic!("expected the second recorded dialog to be an open-files request: {dialogs:?}");
+    };
+    assert_eq!(options.title.as_deref(), Some("Import files"));
+    assert_eq!(options.directory.as_deref(), Some(std::path::Path::new("/tmp/imports")));
+    assert!(options.file_name.is_none());
+    assert_eq!(
+        options.filters,
+        vec![
+            ("Markdown".to_owned(), vec!["md".to_owned(), "markdown".to_owned()]),
+            ("Text".to_owned(), vec!["txt".to_owned()]),
+        ]
+    );
+    assert_eq!(*selected, None);
 }
 
 #[tokio::test]

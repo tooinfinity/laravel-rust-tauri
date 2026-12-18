@@ -70,6 +70,10 @@ pub enum TauriError {
         label: String,
     },
 
+    /// A native dialog operation failed before returning a selection.
+    #[error("native dialog failed: {0}")]
+    Dialog(String),
+
     /// A Tauri runtime or plugin operation returned an error.
     #[error("Tauri error: {0}")]
     Tauri(String),

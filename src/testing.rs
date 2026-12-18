@@ -46,6 +46,19 @@ pub struct SentNotification {
     pub body: Option<String>,
 }
 
+/// Options recorded for a native file or folder dialog request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileDialogOptions {
+    /// Optional dialog title.
+    pub title: Option<String>,
+    /// Optional initial directory.
+    pub directory: Option<PathBuf>,
+    /// Optional suggested file name (used by save dialogs).
+    pub file_name: Option<String>,
+    /// Extension filters, as `(name, extensions)` pairs.
+    pub filters: Vec<(String, Vec<String>)>,
+}
+
 /// A recorded message or file dialog request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordedDialog {
@@ -67,31 +80,29 @@ pub enum RecordedDialog {
     },
     /// Single-file open picker.
     OpenFile {
-        /// Optional dialog title.
-        title: Option<String>,
+        /// Requested dialog options.
+        options: FileDialogOptions,
         /// Scripted path returned.
         selected: Option<PathBuf>,
     },
     /// Multi-file open picker.
     OpenFiles {
-        /// Optional dialog title.
-        title: Option<String>,
+        /// Requested dialog options.
+        options: FileDialogOptions,
         /// Scripted paths returned.
         selected: Option<Vec<PathBuf>>,
     },
     /// Folder picker.
     OpenFolder {
-        /// Optional dialog title.
-        title: Option<String>,
+        /// Requested dialog options.
+        options: FileDialogOptions,
         /// Scripted folder path returned.
         selected: Option<PathBuf>,
     },
     /// Save-file picker.
     SaveFile {
-        /// Optional dialog title.
-        title: Option<String>,
-        /// Default file name suggested.
-        file_name: Option<String>,
+        /// Requested dialog options.
+        options: FileDialogOptions,
         /// Scripted path returned.
         selected: Option<PathBuf>,
     },
@@ -131,10 +142,10 @@ pub(crate) struct FakeState {
     pub(crate) quit_requested: bool,
     pub(crate) exit_code: Option<i32>,
     pub(crate) confirm_queue: VecDeque<bool>,
-    pub(crate) open_file_queue: VecDeque<Option<PathBuf>>,
-    pub(crate) open_files_queue: VecDeque<Option<Vec<PathBuf>>>,
-    pub(crate) open_folder_queue: VecDeque<Option<PathBuf>>,
-    pub(crate) save_file_queue: VecDeque<Option<PathBuf>>,
+    pub(crate) open_file_queue: VecDeque<Result<Option<PathBuf>, String>>,
+    pub(crate) open_files_queue: VecDeque<Result<Option<Vec<PathBuf>>, String>>,
+    pub(crate) open_folder_queue: VecDeque<Result<Option<PathBuf>, String>>,
+    pub(crate) save_file_queue: VecDeque<Result<Option<PathBuf>, String>>,
 }
 
 impl Default for FakeState {
@@ -210,27 +221,51 @@ impl TauriFake {
         self
     }
 
-    /// Script the next result of `tauri.dialog().open_file(...)`.
+    /// Script the next result of `tauri.dialog().file().pick_file()`.
     pub fn script_open_file(&self, path: Option<PathBuf>) -> &Self {
-        self.lock().open_file_queue.push_back(path);
+        self.lock().open_file_queue.push_back(Ok(path));
         self
     }
 
-    /// Script the next result of `tauri.dialog().open_files(...)`.
+    /// Script the next `pick_file()` call to fail with a [`TauriError::Dialog`](crate::TauriError::Dialog).
+    pub fn script_open_file_error(&self, message: impl Into<String>) -> &Self {
+        self.lock().open_file_queue.push_back(Err(message.into()));
+        self
+    }
+
+    /// Script the next result of `tauri.dialog().file().pick_files()`.
     pub fn script_open_files(&self, paths: Option<Vec<PathBuf>>) -> &Self {
-        self.lock().open_files_queue.push_back(paths);
+        self.lock().open_files_queue.push_back(Ok(paths));
         self
     }
 
-    /// Script the next result of `tauri.dialog().open_folder(...)`.
+    /// Script the next `pick_files()` call to fail with a [`TauriError::Dialog`](crate::TauriError::Dialog).
+    pub fn script_open_files_error(&self, message: impl Into<String>) -> &Self {
+        self.lock().open_files_queue.push_back(Err(message.into()));
+        self
+    }
+
+    /// Script the next result of `tauri.dialog().file().pick_folder()`.
     pub fn script_open_folder(&self, path: Option<PathBuf>) -> &Self {
-        self.lock().open_folder_queue.push_back(path);
+        self.lock().open_folder_queue.push_back(Ok(path));
         self
     }
 
-    /// Script the next result of `tauri.dialog().save_file(...)`.
+    /// Script the next `pick_folder()` call to fail with a [`TauriError::Dialog`](crate::TauriError::Dialog).
+    pub fn script_open_folder_error(&self, message: impl Into<String>) -> &Self {
+        self.lock().open_folder_queue.push_back(Err(message.into()));
+        self
+    }
+
+    /// Script the next result of `tauri.dialog().file().save_file()`.
     pub fn script_save_file(&self, path: Option<PathBuf>) -> &Self {
-        self.lock().save_file_queue.push_back(path);
+        self.lock().save_file_queue.push_back(Ok(path));
+        self
+    }
+
+    /// Script the next `save_file()` call to fail with a [`TauriError::Dialog`](crate::TauriError::Dialog).
+    pub fn script_save_file_error(&self, message: impl Into<String>) -> &Self {
+        self.lock().save_file_queue.push_back(Err(message.into()));
         self
     }
 

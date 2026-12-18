@@ -4,7 +4,12 @@ All notable changes to `laravel-rust-tauri` will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `TauriError::Dialog` for native dialog failures. Live file and folder pickers now return this error when the completion callback closes without a result or returns a path that is not a local file, keeping `Ok(None)` reserved for cancellation.
+- `FileDialogOptions` and recorded title, directory, suggested file name, and filters on `TauriFake` dialog requests, plus `script_open_file_error`, `script_open_files_error`, `script_open_folder_error`, and `script_save_file_error`.
+
 ### Changed
+- `RecordedDialog` file variants now store their request options under `options: FileDialogOptions`.
 - Upgraded direct `laravel-rust` dependencies to v0.4.0.
 - Updated application and test migrations to the module-level `migrations!` declaration and `db::Transaction` API.
 - No session or queue migration is added: the demo uses Laravel's cookie session driver and does not dispatch database-queued jobs. Applications opting into database sessions or database queues must register the corresponding `session::table!()` or `queue::tables!()` migration; Laravel's queue macro now creates the `(queue, id)` index.

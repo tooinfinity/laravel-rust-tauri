@@ -29,7 +29,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::error::{Result, TauriError};
 use crate::security::{LaunchToken, bootstrap_url, sanitize_next_path};
-use crate::testing::{EmittedFrontendEvent, FakeState, OpenedWindow, RecordedDialog, SentNotification};
+use crate::testing::{
+    EmittedFrontendEvent, FakeState, FileDialogOptions, OpenedWindow, RecordedDialog, SentNotification,
+};
 
 /// Managed Tauri state holding a clone of the running Laravel [`Application`].
 ///
@@ -946,6 +948,31 @@ pub struct FileDialogAction<'a> {
     filters: Vec<(String, Vec<String>)>,
 }
 
+impl FileDialogAction<'_> {
+    fn recorded_options(&self) -> FileDialogOptions {
+        FileDialogOptions {
+            title: self.title.clone(),
+            directory: self.directory.clone(),
+            file_name: self.file_name.clone(),
+            filters: self.filters.clone(),
+        }
+    }
+}
+
+#[cfg(feature = "dialog")]
+fn resolve_file_path(path: tauri_plugin_dialog::FilePath) -> Result<PathBuf> {
+    let display = path.to_string();
+    path.into_path()
+        .map_err(|error| TauriError::Dialog(format!("selected path `{display}` is not a local file: {error}")))
+}
+
+#[cfg(feature = "dialog")]
+async fn receive_file_dialog_result<T>(receiver: tokio::sync::oneshot::Receiver<Result<T>>) -> Result<T> {
+    receiver
+        .await
+        .map_err(|_| TauriError::Dialog("dialog closed before returning a result".to_owned()))?
+}
+
 impl<'a> FileDialogAction<'a> {
     /// Set the dialog title.
     #[must_use]
@@ -980,13 +1007,12 @@ impl<'a> FileDialogAction<'a> {
     pub async fn pick_file(self) -> Result<Option<PathBuf>> {
         match &self.tauri.backend {
             Backend::Fake(fake) => {
+                let options = self.recorded_options();
                 let mut state = lock_fake(fake);
-                let selected = state.open_file_queue.pop_front().flatten();
-                state.dialogs.push(RecordedDialog::OpenFile {
-                    title: self.title,
-                    selected: selected.clone(),
-                });
-                Ok(selected)
+                let result = state.open_file_queue.pop_front().unwrap_or(Ok(None));
+                let selected = result.as_ref().ok().and_then(Clone::clone);
+                state.dialogs.push(RecordedDialog::OpenFile { options, selected });
+                result.map_err(TauriError::Dialog)
             }
             Backend::Detached => Err(TauriError::NotRunning {
                 operation: "dialog.file.pick_file",
@@ -997,9 +1023,9 @@ impl<'a> FileDialogAction<'a> {
                     let builder = self.build_live(live);
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     builder.pick_file(move |picked| {
-                        let _ = tx.send(picked.and_then(|p| p.into_path().ok()));
+                        let _ = tx.send(picked.map(resolve_file_path).transpose());
                     });
-                    Ok(rx.await.ok().flatten())
+                    receive_file_dialog_result(rx).await
                 }
                 #[cfg(not(feature = "dialog"))]
                 {
@@ -1014,13 +1040,12 @@ impl<'a> FileDialogAction<'a> {
     pub async fn pick_files(self) -> Result<Option<Vec<PathBuf>>> {
         match &self.tauri.backend {
             Backend::Fake(fake) => {
+                let options = self.recorded_options();
                 let mut state = lock_fake(fake);
-                let selected = state.open_files_queue.pop_front().flatten();
-                state.dialogs.push(RecordedDialog::OpenFiles {
-                    title: self.title,
-                    selected: selected.clone(),
-                });
-                Ok(selected)
+                let result = state.open_files_queue.pop_front().unwrap_or(Ok(None));
+                let selected = result.as_ref().ok().and_then(Clone::clone);
+                state.dialogs.push(RecordedDialog::OpenFiles { options, selected });
+                result.map_err(TauriError::Dialog)
             }
             Backend::Detached => Err(TauriError::NotRunning {
                 operation: "dialog.file.pick_files",
@@ -1031,10 +1056,12 @@ impl<'a> FileDialogAction<'a> {
                     let builder = self.build_live(live);
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     builder.pick_files(move |picked| {
-                        let paths = picked.map(|items| items.into_iter().filter_map(|p| p.into_path().ok()).collect());
+                        let paths = picked
+                            .map(|items| items.into_iter().map(resolve_file_path).collect())
+                            .transpose();
                         let _ = tx.send(paths);
                     });
-                    Ok(rx.await.ok().flatten())
+                    receive_file_dialog_result(rx).await
                 }
                 #[cfg(not(feature = "dialog"))]
                 {
@@ -1049,13 +1076,12 @@ impl<'a> FileDialogAction<'a> {
     pub async fn pick_folder(self) -> Result<Option<PathBuf>> {
         match &self.tauri.backend {
             Backend::Fake(fake) => {
+                let options = self.recorded_options();
                 let mut state = lock_fake(fake);
-                let selected = state.open_folder_queue.pop_front().flatten();
-                state.dialogs.push(RecordedDialog::OpenFolder {
-                    title: self.title,
-                    selected: selected.clone(),
-                });
-                Ok(selected)
+                let result = state.open_folder_queue.pop_front().unwrap_or(Ok(None));
+                let selected = result.as_ref().ok().and_then(Clone::clone);
+                state.dialogs.push(RecordedDialog::OpenFolder { options, selected });
+                result.map_err(TauriError::Dialog)
             }
             Backend::Detached => Err(TauriError::NotRunning {
                 operation: "dialog.file.pick_folder",
@@ -1066,9 +1092,9 @@ impl<'a> FileDialogAction<'a> {
                     let builder = self.build_live(live);
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     builder.pick_folder(move |picked| {
-                        let _ = tx.send(picked.and_then(|p| p.into_path().ok()));
+                        let _ = tx.send(picked.map(resolve_file_path).transpose());
                     });
-                    Ok(rx.await.ok().flatten())
+                    receive_file_dialog_result(rx).await
                 }
                 #[cfg(not(feature = "dialog"))]
                 {
@@ -1083,14 +1109,12 @@ impl<'a> FileDialogAction<'a> {
     pub async fn save_file(self) -> Result<Option<PathBuf>> {
         match &self.tauri.backend {
             Backend::Fake(fake) => {
+                let options = self.recorded_options();
                 let mut state = lock_fake(fake);
-                let selected = state.save_file_queue.pop_front().flatten();
-                state.dialogs.push(RecordedDialog::SaveFile {
-                    title: self.title,
-                    file_name: self.file_name,
-                    selected: selected.clone(),
-                });
-                Ok(selected)
+                let result = state.save_file_queue.pop_front().unwrap_or(Ok(None));
+                let selected = result.as_ref().ok().and_then(Clone::clone);
+                state.dialogs.push(RecordedDialog::SaveFile { options, selected });
+                result.map_err(TauriError::Dialog)
             }
             Backend::Detached => Err(TauriError::NotRunning {
                 operation: "dialog.file.save_file",
@@ -1101,9 +1125,9 @@ impl<'a> FileDialogAction<'a> {
                     let builder = self.build_live(live);
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     builder.save_file(move |picked| {
-                        let _ = tx.send(picked.and_then(|p| p.into_path().ok()));
+                        let _ = tx.send(picked.map(resolve_file_path).transpose());
                     });
-                    Ok(rx.await.ok().flatten())
+                    receive_file_dialog_result(rx).await
                 }
                 #[cfg(not(feature = "dialog"))]
                 {

@@ -256,7 +256,7 @@ Every native window, dialog, notification, clipboard, tray, and OS-opener action
 | --- | --- |
 | **Runtime** | `is_desktop()`, `is_live()`, `is_fake()`, `base_url()`, `data_dir()`, `app_handle()`, `quit()`, `exit(code)` |
 | **Windows** | `window(label)` / `main_window()` → `.title()`, `.path()`, `.url()`, `.size()`, `.min_size()`, `.resizable()`, `.decorations()`, `.always_on_top()`, `.center()`, `.open()`, `.navigate()`, `.show()`, `.hide()`, `.focus()`, `.close()`, `.set_title()`, `.eval()`, `.open_devtools()` |
-| **Dialogs** *(async, non-blocking)* | `dialog().message()`, `dialog().message_with_kind()`, `dialog().confirm()`, `dialog().file()` → `.title()`, `.directory()`, `.file_name()`, `.filter()`, `.pick_file()`, `.pick_files()`, `.pick_folder()`, `.save_file()` |
+| **Dialogs** *(async, non-blocking)* | `dialog().message()`, `dialog().message_with_kind()`, `dialog().confirm()`, `dialog().file()` → `.title()`, `.directory()`, `.file_name()`, `.filter()`, `.pick_file()`, `.pick_files()`, `.pick_folder()`, `.save_file()` (returns `Ok(Some(..))` on selection, `Ok(None)` on cancellation, and `Err(TauriError::Dialog(..))` on failure) |
 | **Notifications** | `notify(title, body)`, `notification().title(...).body(...).show()` |
 | **Clipboard** | `clipboard().write_text(...)`, `clipboard().read_text()`, `clipboard().clear()` |
 | **OS Opener** | `open_url(...)`, `open_path(...)`, `reveal_in_dir(...)` |
@@ -360,6 +360,8 @@ async fn exports_note_with_native_dialog() {
         .assert_revealed_in_dir(&export_path);
 }
 ```
+
+`TauriFake::dialogs()` records the full `FileDialogOptions` (title, directory, suggested file name, and filters) alongside the scripted selection. File dialogs return `Ok(None)` when the user cancels; script failures with `script_open_file_error`, `script_open_files_error`, `script_open_folder_error`, or `script_save_file_error` to exercise the `Err(TauriError::Dialog(..))` path.
 
 ---
 
